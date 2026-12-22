@@ -38,7 +38,11 @@ export default function SickLine() {
   });
 
   const handleMarkFit = (wagonId: string) => {
-    markWagonFit(wagonId);
+    const res = markWagonFit(wagonId);
+    if (!res.success) {
+      toast({ title: "Cannot mark wagon Fit", description: res.error, variant: "destructive" });
+      return;
+    }
     toast({ title: "Wagon Marked Fit", description: "The wagon is now Fit For Loading." });
     nav("/memos/new?type=fit");
   };

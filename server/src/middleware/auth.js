@@ -31,6 +31,10 @@ const protect = asyncHandler(async (req, res, next) => {
       throw ApiError.unauthorized('User account has been deactivated');
     }
 
+    if (user.status === 'pending' || user.status === 'rejected') {
+      throw ApiError.forbidden('Your account has not been approved by an admin.');
+    }
+
     req.user = user;
     next();
   } catch (error) {
@@ -53,7 +57,7 @@ const optionalAuth = asyncHandler(async (req, res, next) => {
     try {
       const decoded = jwt.verify(token, env.JWT_SECRET);
       const user = await User.findById(decoded.id).select('-password -refreshToken');
-      if (user && user.isActive) {
+      if (user && user.isActive && user.status === 'approved') {
         req.user = user;
       }
     } catch {

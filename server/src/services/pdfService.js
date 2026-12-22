@@ -9,7 +9,7 @@ class PDFService {
   static async generateReport(data) {
     return new Promise((resolve, reject) => {
       try {
-        const doc = new PDFDocument({ margin: 50, size: 'A4' });
+        const doc = new PDFDocument({ margin: 50, size: 'A4', bufferPages: true });
         const buffers = [];
 
         doc.on('data', buffers.push.bind(buffers));
@@ -55,6 +55,8 @@ class PDFService {
   }
 
   static generateFooter(doc, pageNumber, totalPages) {
+    // The footer sits inside the bottom margin; without this pdfkit adds a page.
+    doc.page.margins.bottom = 0;
     doc
       .fontSize(8)
       .fillColor('#888888')

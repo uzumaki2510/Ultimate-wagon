@@ -22,7 +22,7 @@ export default function WagonDetails() {
   const navigate = useNavigate();
   const { user } = useAuth();
   
-  const { wagons, workflows, startStage, markStageDone } = useAppStore();
+  const { wagons, workflows, startStage, markStageDone, advanceWorkflow } = useAppStore();
   
   const wagon = useMemo(() => wagons.find(w => w.id === id), [wagons, id]);
   const workflow = useMemo(() => workflows.find(w => w.wagonId === id), [workflows, id]);
@@ -89,6 +89,8 @@ export default function WagonDetails() {
     }
 
     await markStageDone(workflow.id, activeStage.stageName, operator, user?.name || "Unknown", finalRemarks);
+    const nextStage = workflow.stages[activeStageIndex + 1];
+    if (nextStage) advanceWorkflow(workflow.id, nextStage.stageName);
     
     // Reset forms
     setRemarks("");

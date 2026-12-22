@@ -25,10 +25,10 @@ const getStats = asyncHandler(async (req, res) => {
     recentInspections,
   ] = await Promise.all([
     Wagon.countDocuments(),
-    Wagon.countDocuments({ status: 'In Service' }),
-    Wagon.countDocuments({ status: { $in: ['Sick Line', 'Cut Off'] } }),
-    Wagon.countDocuments({ status: 'Under Repair' }),
-    Wagon.countDocuments({ status: { $in: ['Fit For Loading', 'Fit'] } }),
+    Wagon.countDocuments({ status: { $nin: ['FIT_READY', 'RELEASED'] } }),
+    Wagon.countDocuments({ status: 'SICK_LINE' }),
+    Wagon.countDocuments({ status: 'REPAIR_IN_PROGRESS' }),
+    Wagon.countDocuments({ status: 'FIT_READY' }),
     ROH.countDocuments({ status: 'Scheduled' }),
     ROH.countDocuments({
       status: { $in: ['Scheduled', 'In Progress'] },

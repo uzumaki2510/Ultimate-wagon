@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { BOOKED_TO as STATIC_BOOKED_TO, REASONS as STATIC_REASONS, WagonMemoEntry, UnitMemo, WAGON_TYPES as STATIC_WAGON_TYPES } from "@/types";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { nanoid } from "nanoid";
+import { newObjectId } from "@/lib/objectId";
 import { Zap, PlusCircle, Trash2, ChevronLeft, ChevronRight, Save } from "lucide-react";
 
 export default function QuickBoard() {
@@ -48,8 +48,8 @@ export default function QuickBoard() {
 
   const handleAddWagon = () => {
     setWagons([...wagons, { 
-      id: nanoid(), 
-      wagonId: nanoid(),
+      id: newObjectId(), 
+      wagonId: newObjectId(),
       sno: wagons.length + 1, 
       position: String(wagons.length + 1), 
       wagonNo: "", 
@@ -80,6 +80,8 @@ export default function QuickBoard() {
     
     // Create actual wagons in store
     const createdWagons = wagons.map(w => {
+      const known = useAppStore.getState().wagons.find(x => x.wagonNo === w.wagonNo?.trim());
+      if (known) return { ...w, wagonId: known.id };
       const nw = addWagon({
         wagonNo: w.wagonNo || "UNKNOWN",
         type: w.type || "Other",

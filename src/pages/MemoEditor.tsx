@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { nanoid } from "nanoid";
+import { newObjectId } from "@/lib/objectId";
 import { useAppStore } from "@/store/useAppStore";
 import { BOOKED_TO as STATIC_BOOKED_TO, REASONS as STATIC_REASONS, UnitMemo, WagonMemoEntry, WAGON_TYPES as STATIC_WAGON_TYPES } from "@/types";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
@@ -63,7 +63,7 @@ export default function MemoEditor() {
 
   const addEntry = () => {
     const entry: WagonMemoEntry & { _tempWagonNo?: string, _tempType?: string } = {
-      id: nanoid(), sno: memo.entries.length + 1, position: String(memo.entries.length + 1), wagonId: nanoid(),
+      id: newObjectId(), sno: memo.entries.length + 1, position: String(memo.entries.length + 1), wagonId: newObjectId(),
       reason: REASONS[0], bookedTo: BOOKED_TO[0], defects: "", status: defaultStatus,
       _tempWagonNo: "", _tempType: WAGON_TYPES[0]
     };
@@ -96,6 +96,8 @@ export default function MemoEditor() {
     let finalEntries = [...memo.entries];
     if (isNew) {
       finalEntries = memo.entries.map((e: any) => {
+        const known = store.wagons.find(w => w.wagonNo === e._tempWagonNo.trim());
+        if (known) return { ...e, wagonId: known.id };
         const w = store.addWagon({
           wagonNo: e._tempWagonNo || "UNKNOWN",
           type: e._tempType || "Other",

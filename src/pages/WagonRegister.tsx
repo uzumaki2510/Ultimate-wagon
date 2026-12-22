@@ -28,8 +28,6 @@ export default function WagonRegister() {
   const [addModalOpen, setAddModalOpen] = useState(false);
 
   const mappedWagons: WagonRepair[] = useMemo(() => {
-    const todayStr = new Date().toISOString().split("T")[0];
-    
     return zustandWagons.map(w => {
       const wf = workflows.find(wfItem => wfItem.wagonId === w.id);
       
@@ -42,7 +40,10 @@ export default function WagonRegister() {
         mappedStatus = "sick";
       }
       
-      const isToday = w.updatedAt?.startsWith(todayStr);
+      const arrival = w.arrivalDate || (w as any).createdAt || w.updatedAt;
+      const isToday = !!arrival && new Date(arrival).toDateString() === new Date().toDateString();
+      // Defects chosen in the Add Wagon form are stored as repairTasks.
+      const defects = Array.from(new Set([...(w.repairTasks || []).map(t => t.subRepair), ...(w.repairTypes || [])]));
       
       return {
         id: w.id,
@@ -63,13 +64,13 @@ export default function WagonRegister() {
           checkDigit: "0",
           isValidCheckDigit: true
         },
-        repairTypes: w.repairTypes || [],
-        primaryRepair: w.repairTypes?.[0] || "",
-        secondaryRepairs: w.repairTypes?.slice(1) || [],
-        arrivalDate: w.updatedAt || new Date().toISOString(),
+        repairTypes: defects,
+        primaryRepair: defects[0] || "",
+        secondaryRepairs: defects.slice(1),
+        arrivalDate: arrival || new Date().toISOString(),
         arrivalTime: "00:00",
         trainNumber: w.rakeId || "",
-        sickLine: (w as any).sickLine || "line1",
+        sickLine: w.sickLine,
         status: mappedStatus as any,
         isToday,
         comments: w.comments || w.defect,
@@ -135,12 +136,13 @@ export default function WagonRegister() {
   ) => {
     addWagon({
       wagonNo: details.wagonNumber,
-      type: details.typeName,
+      type: details.typeName === "Unknown" ? "Other" : details.typeName,
       owner: details.railwayName,
       builtYear: parseInt(details.yearOfManufacture) || new Date().getFullYear(),
       status: "SICK_LINE" as any,
       defect: repairTasks.map(r => r.subRepair).join(", ") + (comments ? ` | ${comments}` : ""),
-      updatedAt: arrivalDate,
+      arrivalDate: new Date(`${arrivalDate}T${arrivalTime || "00:00"}`).toISOString(),
+      sickLine: sickLine,
       priority: priority,
       repairTasks: repairTasks,
       rakeId: trainNumber,
@@ -217,7 +219,7 @@ export default function WagonRegister() {
         onComplete={(id) => { updateWagon(id, { status: "FIT_READY" as any }); toast({title:"Marked Fit"}); }}
         onUndoComplete={(id) => { updateWagon(id, { status: "SICK_LINE" as any }); toast({title:"Undo Fit"}); }}
         onDelete={(id) => { removeWagon(id); toast({title:"Deleted"}); }}
-        onUpdateSickLine={(id, sl) => updateWagon(id, { sickLine: sl } as any)}
+        onUpdateSickLine={(id, sl) => updateWagon(id, { sickLine: sl })}
         onEdit={(id, up) => updateWagon(id, { defect: up.comments })}
         isAdmin={isAdmin}
       />

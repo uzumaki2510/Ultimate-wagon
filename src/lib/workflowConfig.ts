@@ -1,3 +1,5 @@
+import type { WorkflowItem, WorkflowStageRecord } from "@/types";
+
 export interface StageConfig {
   name: string;
   targetDurationHours: number;
@@ -101,4 +103,10 @@ export function getStageDisplayConfig(stageName: string): { icon: LucideIcon, co
     return { icon: ArrowRightCircle, color: "text-green-500" };
     
   return { icon: Clock, color: "text-gray-500" };
+}
+
+/** The stage that finished the workflow, or undefined while work remains. */
+export function getCompletionStage(wf: WorkflowItem | undefined): WorkflowStageRecord | undefined {
+  const last = wf?.stages[wf.stages.length - 1];
+  return last?.status === "Done" ? last : undefined;
 }

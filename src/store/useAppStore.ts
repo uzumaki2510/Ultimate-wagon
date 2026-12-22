@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
-import { nanoid } from "nanoid";
+import { newObjectId } from "@/lib/objectId";
+import { enqueueSave } from "@/lib/saveQueue";
+import { toast } from "@/hooks/use-toast";
 import {
   AuditEvent, Employee, Rake, UnitMemo, Wagon, WorkflowItem, WorkflowStageRecord, WorkflowActionHistory,
   FitConfirmation, InspectionChecklist, WagonDocument
@@ -94,6 +95,28 @@ interface AppState {
   deleteMasterData: (id: string) => Promise<void>;
 }
 
+// Server records use _id; the UI uses id.
+const withId = (r: any) => ({ ...r, id: r._id || r.id });
+const toServer = ({ id, _id, __v, createdAt, updatedAt, ...rest }: any) => rest;
+
+const pendingWorkflowSaves = new Set<string>();
+
+/** Queues a save of the workflow's latest state; repeated calls are merged. */
+function saveWorkflow(id: string) {
+  if (pendingWorkflowSaves.has(id)) return;
+  pendingWorkflowSaves.add(id);
+  enqueueSave("workflow", async () => {
+    pendingWorkflowSaves.delete(id);
+    const wf = useAppStore.getState().workflows.find((w) => w.id === id);
+    if (wf) await workflowApi.updateWorkflow(id, toServer(wf));
+  });
+}
+
+function saveWagonStatus(wagonId: string) {
+  const status = useAppStore.getState().wagons.find((w) => w.id === wagonId)?.status;
+  if (status) enqueueSave("wagon status", () => wagonApi.updateWagon(wagonId, { status }));
+}
+
 export const useAppStore = create<AppState>()(
   (set, get) => ({
       wagons: [], rakes: [], memos: [], workflows: [], employees: [], audit: [], seeded: false,
@@ -104,24 +127,34 @@ export const useAppStore = create<AppState>()(
       toggleAdmin: (v) => set((s) => ({ isAdmin: v ?? !s.isAdmin })),
 
       initializeStore: async () => {
-        try {
-          const [wagonsRes, memosRes, workflowsRes, rakesRes] = await Promise.all([
-            wagonApi.getWagons().catch(() => ({ data: { data: [] } })),
-            memoApi.getMemos().catch(() => ({ data: { data: [] } })),
-            workflowApi.getWorkflows().catch(() => ({ data: { data: [] } })),
-            rakeApi.getRakes().catch(() => ({ data: { data: [] } }))
-          ]);
-          set({
-            wagons: (wagonsRes?.data?.data || wagonsRes?.data || []).map((w: any) => ({...w, id: w._id || w.id})),
-            memos: (memosRes?.data?.data || memosRes?.data || []).map((m: any) => ({...m, id: m._id || m.id})),
-            workflows: (workflowsRes?.data?.data || workflowsRes?.data || []).map((wf: any) => ({...wf, id: wf._id || wf.id})),
-            rakes: (rakesRes?.data?.data || rakesRes?.data || []).map((r: any) => ({...r, id: r._id || r.id}))
+        const failed: string[] = [];
+        const load = (name: string, request: Promise<any>) =>
+          request.then((res) => (res.data || []).map(withId)).catch((err) => {
+            console.error(`Failed to load ${name}`, err);
+            failed.push(name);
+            return null; // keep what is already on screen
           });
-          get().fetchNotifications();
-          get().fetchMasterData();
-        } catch (err) {
-          console.error("Failed to initialize store", err);
+
+        const [wagons, memos, workflows, rakes] = await Promise.all([
+          load("wagons", wagonApi.getWagons()),
+          load("memos", memoApi.getMemos()),
+          load("workflows", workflowApi.getWorkflows()),
+          load("rakes", rakeApi.getRakes()),
+        ]);
+
+        const wagonIds = wagons && new Set(wagons.map((w: any) => w.id));
+        set((s) => ({
+          wagons: wagons ?? s.wagons,
+          memos: memos?.map((m: any) => ({ ...m, entries: (m.entries || []).map(withId), approvals: m.approvals || [] })) ?? s.memos,
+          // Workflows of deleted wagons stay on the server so a restore brings them back.
+          workflows: workflows?.filter((wf: any) => !wagonIds || wagonIds.has(wf.wagonId)) ?? s.workflows,
+          rakes: rakes ?? s.rakes,
+        }));
+        if (failed.length > 0) {
+          toast({ title: "Some data could not be loaded", description: `Failed: ${failed.join(", ")}. Please reload.`, variant: "destructive" });
         }
+        get().fetchNotifications();
+        get().fetchMasterData();
       },
 
       fetchNotifications: async () => {
@@ -169,9 +202,11 @@ export const useAppStore = create<AppState>()(
           initialStatus = "ARRIVED" as any;
         }
 
-        const wagon: Wagon = { ...w, id: nanoid(), status: initialStatus };
+        const wagon: Wagon = { updatedAt: new Date().toISOString(), ...w, id: newObjectId(), status: initialStatus };
         set((s) => ({ wagons: [...s.wagons, wagon] }));
-        wagonApi.createWagon(wagon).catch(console.error);
+        enqueueSave(`wagon ${wagon.wagonNo}`, () =>
+          wagonApi.createWagon({ ...toServer(wagon), _id: wagon.id } as any)
+        );
         get().log({ actor: "user", action: "Wagon added", wagonId: wagon.id, details: wagon.wagonNo });
         // Auto-create workflow for all wagons
         get().upsertWorkflowForWagon(wagon.id);
@@ -185,8 +220,8 @@ export const useAppStore = create<AppState>()(
         return wagon;
       },
       updateWagon: (id, patch, actorName) => {
-        set((s) => ({ wagons: s.wagons.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
-        wagonApi.updateWagon(id, patch).catch(console.error);
+        set((s) => ({ wagons: s.wagons.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: new Date().toISOString() } : w)) }));
+        enqueueSave("wagon", () => wagonApi.updateWagon(id, toServer(patch)));
         const actionDetails = patch.repairTypes ? `Repair types: ${patch.repairTypes.join(", ")}` : JSON.stringify(patch);
         get().log({ actor: actorName || "user", action: patch.repairTypes ? "Repair Types Updated" : "Wagon updated", wagonId: id, details: actionDetails });
 
@@ -201,6 +236,7 @@ export const useAppStore = create<AppState>()(
                 updatedAt: new Date().toISOString()
               } : w)
             }));
+            saveWorkflow(wf.id);
           }
         }
 
@@ -217,6 +253,7 @@ export const useAppStore = create<AppState>()(
                   updatedAt: new Date().toISOString()
                 } : w)
               }));
+              saveWorkflow(wf.id);
             }
           }
         }
@@ -226,25 +263,32 @@ export const useAppStore = create<AppState>()(
           wagons: s.wagons.filter((w) => w.id !== id),
           workflows: s.workflows.filter((w) => w.wagonId !== id)
         }));
-        wagonApi.deleteWagon(id).catch(console.error);
+        enqueueSave("wagon deletion", () => wagonApi.deleteWagon(id));
       },
 
       addRake: (r) => {
-        const rake: Rake = { ...r, id: nanoid(), createdAt: new Date().toISOString(), wagonIds: r.wagonIds ?? [] };
+        const rake: Rake = { ...r, id: newObjectId(), createdAt: new Date().toISOString(), wagonIds: r.wagonIds ?? [] };
         set((s) => ({ rakes: [...s.rakes, rake] }));
+        enqueueSave(`rake ${rake.rakeId}`, () => rakeApi.createRake({ ...toServer(rake), _id: rake.id } as any));
         get().log({ actor: "user", action: "Rake created", details: rake.rakeId });
         return rake;
       },
       updateRake: (id, patch) => {
         set((s) => ({ rakes: s.rakes.map((r) => (r.id === id ? { ...r, ...patch } : r)) }));
-        rakeApi.updateRake(id, patch).catch(console.error);
+        enqueueSave("rake", () => rakeApi.updateRake(id, toServer(patch)));
       },
-      removeRake: (id) => set((s) => ({ rakes: s.rakes.filter((r) => r.id !== id) })),
+      removeRake: (id) => {
+        set((s) => ({ rakes: s.rakes.filter((r) => r.id !== id) }));
+        enqueueSave("rake deletion", () => rakeApi.deleteRake(id));
+      },
       addWagonToRake: (rakeId, wagonId) => {
         set((s) => ({
           rakes: s.rakes.map((r) => r.id === rakeId ? { ...r, wagonIds: Array.from(new Set([...r.wagonIds, wagonId])) } : r),
           wagons: s.wagons.map((w) => w.id === wagonId ? { ...w, rakeId } : w),
         }));
+        const wagonIds = get().rakes.find((r) => r.id === rakeId)?.wagonIds;
+        enqueueSave("rake", () => rakeApi.updateRake(rakeId, { wagonIds }));
+        enqueueSave("wagon", () => wagonApi.updateWagon(wagonId, { rakeId }));
       },
       markDefective: (wagonId) => {
         get().updateWagon(wagonId, { status: "REPAIR_IN_PROGRESS" });
@@ -252,9 +296,9 @@ export const useAppStore = create<AppState>()(
       },
 
       addMemo: (m) => {
-        const memo: UnitMemo = { ...m, id: nanoid(), createdAt: new Date().toISOString() };
+        const memo: UnitMemo = { ...m, id: newObjectId(), createdAt: new Date().toISOString() };
         set((s) => ({ memos: [...s.memos, memo] }));
-        memoApi.createMemo(memo).catch(console.error);
+        enqueueSave(`memo ${memo.memoNo}`, () => memoApi.createMemo({ ...toServer(memo), _id: memo.id } as any));
         memo.entries.forEach((e) => {
           if (memo.memoType === "sick") {
             get().upsertWorkflowForWagon(e.wagonId, memo.id);
@@ -268,12 +312,16 @@ export const useAppStore = create<AppState>()(
       },
       updateMemo: (id, patch) => {
         set((s) => ({ memos: s.memos.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
-        memoApi.updateMemo(id, patch).catch(console.error);
+        enqueueSave("memo", () => memoApi.updateMemo(id, toServer(patch)));
         get().log({ actor: "user", action: "Memo updated", memoId: id });
       },
-      removeMemo: (id) => set((s) => ({ memos: s.memos.filter((m) => m.id !== id) })),
+      removeMemo: (id) => {
+        set((s) => ({ memos: s.memos.filter((m) => m.id !== id) }));
+        enqueueSave("memo deletion", () => memoApi.deleteMemo(id));
+      },
       archiveMemo: (id) => {
         set((s) => ({ memos: s.memos.map((m) => (m.id === id ? { ...m, archived: true } : m)) }));
+        enqueueSave("memo", () => memoApi.updateMemo(id, { archived: true }));
         get().log({ actor: "user", action: "Memo archived", memoId: id });
       },
       approveMemo: (id, role, name, designation, signature, status) => {
@@ -283,6 +331,8 @@ export const useAppStore = create<AppState>()(
             approvals: m.approvals.map((a) => a.role === role ? { ...a, name, designation, signature, status, approvedAt: new Date().toISOString() } : a),
           } : m),
         }));
+        const approvals = get().memos.find((m) => m.id === id)?.approvals;
+        enqueueSave("memo approval", () => memoApi.updateMemo(id, { approvals }));
         get().log({ actor: name || "user", action: `Approval ${status}`, memoId: id, details: role });
       },
 
@@ -300,12 +350,12 @@ export const useAppStore = create<AppState>()(
         }));
 
         const item: WorkflowItem = {
-          id: nanoid(), wagonId, memoId, wagonNo: wagon.wagonNo, wagonType: wagon.type as string,
+          id: newObjectId(), wagonId, memoId, wagonNo: wagon.wagonNo, wagonType: wagon.type as string,
           currentStage: stageRecords[0].stageName, stages: stageRecords, updatedAt: new Date().toISOString(),
         };
         
         set((s) => ({ workflows: [...s.workflows, item] }));
-        workflowApi.createWorkflow(item).catch(console.error);
+        enqueueSave("workflow", () => workflowApi.createWorkflow({ ...toServer(item), _id: item.id } as any));
       },
 
       startStage: (id, stageName, staffName = "User") => {
@@ -355,7 +405,9 @@ export const useAppStore = create<AppState>()(
           return { workflows: updatedWorkflows, wagons: updatedWagons };
         });
         
+        saveWorkflow(id);
         const wf = get().workflows.find((w) => w.id === id);
+        if (wf) saveWagonStatus(wf.wagonId);
         if (wf) get().log({ actor: staffName, action: "Stage Started", details: `Started ${stageName} for wagon ${wf.wagonNo}`, wagonId: wf.wagonId });
       },
 
@@ -384,6 +436,7 @@ export const useAppStore = create<AppState>()(
           return { workflows: updatedWorkflows };
         });
 
+        saveWorkflow(id);
         const wf = get().workflows.find((w) => w.id === id);
         if (wf) get().log({ actor: staffName, action: "Stage Paused", details: `Paused ${stageName} for wagon ${wf.wagonNo}. Reason: ${reason || 'None'}`, wagonId: wf.wagonId });
       },
@@ -413,6 +466,7 @@ export const useAppStore = create<AppState>()(
           return { workflows: updatedWorkflows };
         });
 
+        saveWorkflow(id);
         const wf = get().workflows.find((w) => w.id === id);
         if (wf) get().log({ actor: staffName, action: "Stage Resumed", details: `Resumed ${stageName} for wagon ${wf.wagonNo}`, wagonId: wf.wagonId });
       },
@@ -450,6 +504,7 @@ export const useAppStore = create<AppState>()(
         }));
         const wf = get().workflows.find((w) => w.id === id);
         if (wf) {
+          saveWorkflow(id);
           get().log({ actor: inspectorName, action: "Stage Marked Done", details: `Stage ${stageName} completed for wagon ${wf.wagonNo}. Remarks: ${remarks}`, wagonId: wf.wagonId });
           
           // INTERCONNECT: If all workflow stages are done, automatically mark wagon as Fit For Loading
@@ -519,6 +574,8 @@ export const useAppStore = create<AppState>()(
         });
         const wf = get().workflows.find((w) => w.id === id);
         if (wf) {
+          saveWorkflow(id);
+          saveWagonStatus(wf.wagonId);
           get().log({ actor: "user", action: "Moved to Next Stage", details: `Advanced to ${toStage} for wagon ${wf.wagonNo}`, wagonId: wf.wagonId });
           
           if (toStage.includes("Inspection")) {
@@ -551,6 +608,7 @@ export const useAppStore = create<AppState>()(
           set((s) => ({
             workflows: s.workflows.map(w => w.id === wf.id ? { ...w, actionHistory: [...(w.actionHistory || []), snapshot] } : w),
           }));
+          saveWorkflow(wf.id);
         }
         
         // Ensure regular wagons can pass without fitConfirmation
@@ -580,6 +638,8 @@ export const useAppStore = create<AppState>()(
             return w;
           })
         }));
+        const inspectionChecklist = get().wagons.find((w) => w.id === wagonId)?.inspectionChecklist;
+        if (inspectionChecklist) enqueueSave("inspection checklist", () => wagonApi.updateWagon(wagonId, { inspectionChecklist }));
       },
 
       undoLastWorkflowAction: (wagonId, reason) => {
@@ -599,6 +659,7 @@ export const useAppStore = create<AppState>()(
             actionHistory: newHistory,
           } : w),
         }));
+        saveWorkflow(wf.id);
 
         // If the undone action was MARK_FIT, restore wagon status
         if (lastAction.action === "MARK_FIT") {
@@ -631,7 +692,7 @@ export const useAppStore = create<AppState>()(
       },
 
       addEmployee: (e) => {
-        const emp: Employee = { ...e, id: nanoid() };
+        const emp: Employee = { ...e, id: newObjectId() };
         set((s) => ({ employees: [...s.employees, emp] }));
         return emp;
       },
@@ -653,7 +714,7 @@ export const useAppStore = create<AppState>()(
         else if (text.includes("repair")) department = "Repair Department";
 
         const logEntry = { 
-          ...e, id: nanoid(), at: new Date().toISOString(), userId, userEmail, userName, userRole 
+          ...e, id: newObjectId(), at: new Date().toISOString(), userId, userEmail, userName, userRole 
         };
 
         set((s) => ({

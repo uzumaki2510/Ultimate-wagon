@@ -1,4 +1,5 @@
 const Notification = require('../models/Notification');
+const ApiError = require('../utils/ApiError');
 const ApiResponse = require('../utils/ApiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { buildPaginationMeta } = require('../middleware/pagination');
@@ -41,7 +42,7 @@ const markAsRead = asyncHandler(async (req, res) => {
   );
 
   if (!notification) {
-    return ApiResponse.error(res, 'Notification not found', 404);
+    throw ApiError.notFound('Notification not found');
   }
 
   return ApiResponse.success(res, 'Notification marked as read', notification);

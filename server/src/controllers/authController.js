@@ -4,6 +4,19 @@ const ApiResponse = require('../utils/ApiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { generateTokenPair, verifyRefreshToken } = require('../services/authService');
 const RefreshToken = require('../models/RefreshToken');
+const env = require('../config/env');
+const logger = require('../config/logger');
+const { legacyEscape } = require('../utils/legacyEscape');
+
+// Older versions HTML-escaped request bodies before hashing, so passwords
+// containing & < > ' " were stored escaped. Accept those and re-hash correctly.
+const matchesPassword = async (user, password) => {
+  if (await user.comparePassword(password)) return true;
+  const escaped = legacyEscape(password);
+  if (escaped === password || !(await user.comparePassword(escaped))) return false;
+  user.password = password;
+  return true;
+};
 
 // @desc    Register a new user
 // @route   POST /api/v1/auth/register
@@ -22,17 +35,9 @@ const register = asyncHandler(async (req, res) => {
     status: 'pending'
   });
 
-  const tokens = generateTokenPair(user._id);
-  const decodedRefresh = verifyRefreshToken(tokens.refreshToken);
-  await RefreshToken.create({
-    token: tokens.refreshToken,
-    user: user._id,
-    expiresAt: new Date(decodedRefresh.exp * 1000)
-  });
-
+  // No tokens here: the account cannot be used until an admin approves it.
   return ApiResponse.created(res, 'User registered successfully. Pending admin approval.', {
     user: user.toJSON(),
-    ...tokens,
   });
 });
 
@@ -63,7 +68,7 @@ const login = asyncHandler(async (req, res) => {
     throw ApiError.forbidden('Your account registration was rejected.');
   }
 
-  const isMatch = await user.comparePassword(password);
+  const isMatch = await matchesPassword(user, password);
   if (!isMatch) {
     user.failedLoginAttempts += 1;
     if (user.failedLoginAttempts >= 5) {
@@ -129,7 +134,7 @@ const changePassword = asyncHandler(async (req, res) => {
 
   const user = await User.findById(req.user._id).select('+password');
 
-  const isMatch = await user.comparePassword(currentPassword);
+  const isMatch = await matchesPassword(user, currentPassword);
   if (!isMatch) {
     throw ApiError.badRequest('Current password is incorrect');
   }
@@ -177,6 +182,10 @@ const refreshToken = asyncHandler(async (req, res) => {
   if (!user) {
     throw ApiError.unauthorized('User not found');
   }
+  if (!user.isActive || user.status !== 'approved') {
+    await RefreshToken.deleteMany({ user: user._id });
+    throw ApiError.unauthorized('Account is not active');
+  }
 
   // Rotate token
   await RefreshToken.findByIdAndDelete(tokenDoc._id);
@@ -210,11 +219,15 @@ const forgotPassword = asyncHandler(async (req, res) => {
 
   await user.save({ validateBeforeSave: false });
 
-  // In a real application, send this token via email here.
-  // Since we don't have an email provider, we print it to console for testing/development.
-  console.log(`[PASSWORD RESET TOKEN for ${email}]: ${resetToken}`);
+  // TODO: send this token by email. Until a provider is configured it is only
+  // printed in local development, never in production logs.
+  if (env.NODE_ENV === 'development') {
+    console.log(`[DEV ONLY] Password reset token for ${email}: ${resetToken}`);
+  } else {
+    logger.warn('Password reset requested, but no email provider is configured.');
+  }
 
-  return ApiResponse.success(res, 'If that email exists, a password reset link has been sent. (Check console for token)');
+  return ApiResponse.success(res, 'If that email exists, a password reset link has been sent.');
 });
 
 // @desc    Reset Password
@@ -239,6 +252,7 @@ const resetPassword = asyncHandler(async (req, res) => {
   user.failedLoginAttempts = 0;
   user.lockoutUntil = undefined;
   await user.save();
+  await RefreshToken.deleteMany({ user: user._id });
 
   return ApiResponse.success(res, 'Password successfully reset. You can now login.');
 });

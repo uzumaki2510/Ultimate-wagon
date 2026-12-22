@@ -14,6 +14,15 @@ interface ExportButtonProps {
   selectedWagons?: WagonRepair[];
 }
 
+const STATUS_LABELS: Record<WagonRepair["status"], string> = {
+  sick: "Sick Line",
+  "in-repair": "In Repair",
+  delayed: "Delayed",
+  completed: "Fit",
+  fit: "Fit",
+  all: "Arrived / Inspection",
+};
+
 export function ExportButton({ wagons, selectedWagons = [] }: ExportButtonProps) {
   const getSickLineName = (sickLineId?: string) => {
     if (!sickLineId) return "";
@@ -51,7 +60,7 @@ export function ExportButton({ wagons, selectedWagons = [] }: ExportButtonProps)
       "SICK_LINE": getSickLineName(wagon.sickLine),
       "Sick (Arrival)": formatDateTime(wagon.arrivalDate),
       "Fit (Completion)": wagon.completedDate ? formatDateTime(wagon.completedDate) : "",
-      "Status": wagon.status === "in-repair" ? "SICK_LINE" : "FIT_READY",
+      "Status": STATUS_LABELS[wagon.status],
       "Comments": wagon.comments || "",
     }));
 

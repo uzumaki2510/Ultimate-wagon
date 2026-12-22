@@ -1,4 +1,5 @@
 const Wagon = require('../models/Wagon');
+const Workflow = require('../models/Workflow');
 const ApiError = require('../utils/ApiError');
 const ApiResponse = require('../utils/ApiResponse');
 const asyncHandler = require('../utils/asyncHandler');
@@ -10,8 +11,11 @@ const { getWagonHistory } = require('../services/wagonService');
 const createWagon = asyncHandler(async (req, res) => {
   req.body.createdBy = req.user._id;
 
-  const existing = await Wagon.findOne({ wagonNo: req.body.wagonNo });
+  const existing = await Wagon.findOne({ wagonNo: req.body.wagonNo }, null, { withDeleted: true });
   if (existing) {
+    if (existing.deletedAt) {
+      throw ApiError.conflict(`Wagon ${req.body.wagonNo} is in the Deleted Register. Restore it instead.`);
+    }
     throw ApiError.conflict(`Wagon ${req.body.wagonNo} already exists`);
   }
 
@@ -71,9 +75,35 @@ const updateWagon = asyncHandler(async (req, res) => {
 // @desc    Delete wagon
 // @route   DELETE /api/v1/wagons/:id
 const deleteWagon = asyncHandler(async (req, res) => {
-  const wagon = await Wagon.findByIdAndDelete(req.params.id);
+  const wagon = await Wagon.findByIdAndUpdate(req.params.id, { deletedAt: new Date() }, { new: true });
   if (!wagon) throw ApiError.notFound('Wagon not found');
-  return ApiResponse.success(res, 'Wagon deleted');
+  return ApiResponse.success(res, 'Wagon moved to Deleted Register');
+});
+
+// @desc    List soft-deleted wagons
+// @route   GET /api/v1/wagons/deleted
+const getDeletedWagons = asyncHandler(async (req, res) => {
+  const wagons = await Wagon.find({ deletedAt: { $ne: null } }).sort({ deletedAt: -1 }).lean();
+  return ApiResponse.success(res, 'Deleted wagons retrieved', wagons);
+});
+
+// @desc    Restore a soft-deleted wagon
+// @route   PUT /api/v1/wagons/:id/restore
+const restoreWagon = asyncHandler(async (req, res) => {
+  const wagon = await Wagon.findOneAndUpdate(
+    { _id: req.params.id, deletedAt: { $ne: null } }, { deletedAt: null }, { new: true }
+  );
+  if (!wagon) throw ApiError.notFound('Deleted wagon not found');
+  return ApiResponse.success(res, 'Wagon restored', wagon);
+});
+
+// @desc    Permanently delete a wagon that is already in the Deleted Register
+// @route   DELETE /api/v1/wagons/:id/permanent
+const permanentlyDeleteWagon = asyncHandler(async (req, res) => {
+  const wagon = await Wagon.findOneAndDelete({ _id: req.params.id, deletedAt: { $ne: null } });
+  if (!wagon) throw ApiError.notFound('Deleted wagon not found');
+  await Workflow.deleteMany({ wagonId: wagon._id });
+  return ApiResponse.success(res, 'Wagon permanently deleted');
 });
 
 // @desc    Get full wagon history
@@ -114,4 +144,4 @@ const searchWagons = asyncHandler(async (req, res) => {
   return ApiResponse.paginated(res, 'Search results', wagons, buildPaginationMeta(total, page, limit));
 });
 
-module.exports = { createWagon, getWagons, getWagon, updateWagon, deleteWagon, getWagonFullHistory, searchWagons };
+module.exports = { createWagon, getWagons, getWagon, updateWagon, deleteWagon, getDeletedWagons, restoreWagon, permanentlyDeleteWagon, getWagonFullHistory, searchWagons };

@@ -332,7 +332,11 @@ const repairWorkflowStates = asyncHandler(async (req, res) => {
       let newStatus = 'SICK_LINE';
       const s = wagon.status.toLowerCase();
       
-      if (s.includes('fit') || s.includes('complet')) {
+      if (s === 'in service') {
+        newStatus = 'RELEASED';
+      } else if (s === 'awaiting testing' || s === 'awaiting final inspection') {
+        newStatus = 'FIT_CERTIFICATE_PENDING';
+      } else if (s.includes('fit') || s.includes('complet')) {
         newStatus = 'FIT_READY';
       } else if (s.includes('repair')) {
         newStatus = 'REPAIR_IN_PROGRESS';

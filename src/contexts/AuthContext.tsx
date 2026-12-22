@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from "react";
 import { authApi } from "@/api/auth";
 import { usersApi } from "@/api/users";
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from "@/api/tokens";
 import { LoginRecord } from "@/types";
 
 export type UserRole = "super_admin" | "admin" | "employee";
@@ -43,18 +44,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const fetchUser = useCallback(async () => {
     try {
-      const token = localStorage.getItem("wagon_access_token");
+      const token = getAccessToken();
       if (!token) {
         setIsLoading(false);
         return;
       }
       const res = await authApi.getCurrentUser();
       if (res.success && res.data) {
-        setUser(res.data);
+        setUser({ ...res.data, id: res.data._id || res.data.id });
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch current user", error);
-      localStorage.removeItem("wagon_access_token");
+      if ([401, 403].includes(error.response?.status)) clearTokens();
     } finally {
       setIsLoading(false);
     }
@@ -64,11 +65,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fetchUser();
   }, [fetchUser]);
 
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener("auth:expired", onExpired);
+    return () => window.removeEventListener("auth:expired", onExpired);
+  }, []);
+
   const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await authApi.login(email, password);
       if (res.success && res.data?.accessToken) {
-        localStorage.setItem("wagon_access_token", res.data.accessToken);
+        setTokens(res.data.accessToken, res.data.refreshToken);
         await fetchUser();
         return { success: true };
       }
@@ -102,8 +109,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
-    setUser(null);
-    localStorage.removeItem("wagon_access_token");
+    const refreshToken = getRefreshToken();
+    const done = refreshToken ? authApi.logout(refreshToken).catch(console.error) : Promise.resolve();
+    done.finally(() => {
+      clearTokens();
+      setUser(null);
+    });
   };
 
   const updateProfile = (data: Partial<User>) => {

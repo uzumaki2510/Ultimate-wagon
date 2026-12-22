@@ -69,7 +69,7 @@ const startROH = asyncHandler(async (req, res) => {
   );
   if (!roh) throw ApiError.notFound('ROH record not found');
 
-  await Wagon.findByIdAndUpdate(roh.wagon, { status: 'Under Repair' });
+  await Wagon.findByIdAndUpdate(roh.wagon, { status: 'REPAIR_IN_PROGRESS' }, { runValidators: true });
 
   return ApiResponse.success(res, 'ROH started', roh);
 });
@@ -89,7 +89,7 @@ const completeROH = asyncHandler(async (req, res) => {
   if (!roh) throw ApiError.notFound('ROH record not found');
 
   await Wagon.findByIdAndUpdate(roh.wagon, {
-    status: 'Fit For Loading',
+    status: 'FIT_READY',
     lastROHDate: new Date(),
     rohStation: roh.station,
   });

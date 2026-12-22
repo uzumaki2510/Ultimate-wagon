@@ -96,6 +96,7 @@ const MOVEMENT_STATUSES = ['In Transit', 'Arrived', 'Stationed'];
 const NOTIFICATION_TYPES = [
   'ROH_DUE', 'POH_DUE', 'CERT_EXPIRING', 'REPAIR_ASSIGNED',
   'INSPECTION_REQUIRED', 'WAGON_STATUS_CHANGE', 'SYSTEM',
+  'SYSTEM_ALERT', 'STATUS_UPDATE', 'ACTION_REQUIRED',
 ];
 
 // ── Approval Roles ───────────────────────────────────────
@@ -114,9 +115,9 @@ const RAILWAY_ZONES = [
 // ── RBAC Permissions ─────────────────────────────────────
 // C = Create, R = Read, U = Update, D = Delete
 const PERMISSIONS = {
-  [ROLES.SUPER_ADMIN]: { users: 'CRUD', admin: 'CRUD', wagons: 'CRUD', sickLine: 'CRUD', roh: 'CRUD', inspections: 'CRUD', brakeTests: 'CRUD', repairs: 'CRUD', certifications: 'CRUD', movements: 'CRUD', reports: 'CRUD', dashboard: 'R' },
-  [ROLES.ADMIN]:       { users: 'CRU',  admin: 'R',    wagons: 'CRUD', sickLine: 'CRUD', roh: 'CRUD', inspections: 'CRUD', brakeTests: 'CRUD', repairs: 'CRUD', certifications: 'CRUD', movements: 'CRUD', reports: 'R',    dashboard: 'R' },
-  [ROLES.EMPLOYEE]:    { users: 'R',    admin: '',     wagons: 'CR',   sickLine: 'CRU',  roh: 'CRU',  inspections: 'CRU',  brakeTests: 'CRU',  repairs: 'CRU',  certifications: 'CRU',  movements: 'CRU',  reports: 'R',    dashboard: 'R' },
+  [ROLES.SUPER_ADMIN]: { users: 'CRUD', admin: 'CRUD', wagons: 'CRUD', sickLine: 'CRUD', roh: 'CRUD', inspections: 'CRUD', brakeTests: 'CRUD', repairs: 'CRUD', certifications: 'CRUD', movements: 'CRUD', reports: 'CRUD', dashboard: 'R', memos: 'CRUD', rakes: 'CRUD', workflows: 'CRUD', masterData: 'CRUD' },
+  [ROLES.ADMIN]:       { users: 'CRU',  admin: 'R',    wagons: 'CRUD', sickLine: 'CRUD', roh: 'CRUD', inspections: 'CRUD', brakeTests: 'CRUD', repairs: 'CRUD', certifications: 'CRUD', movements: 'CRUD', reports: 'R',    dashboard: 'R', memos: 'CRUD', rakes: 'CRUD', workflows: 'CRUD', masterData: 'R' },
+  [ROLES.EMPLOYEE]:    { users: 'R',    admin: '',     wagons: 'CRU',  sickLine: 'CRU',  roh: 'CRU',  inspections: 'CRU',  brakeTests: 'CRU',  repairs: 'CRU',  certifications: 'CRU',  movements: 'CRU',  reports: 'R',    dashboard: 'R', memos: 'CRU', rakes: 'CRU', workflows: 'CRU', masterData: 'R' },
 };
 
 module.exports = {

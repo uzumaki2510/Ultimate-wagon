@@ -42,7 +42,7 @@ const wagonSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: { values: WAGON_STATUSES, message: 'Invalid wagon status' },
-      default: 'In Service',
+      default: 'ARRIVED',
       index: true,
     },
     currentLocation: {
@@ -70,6 +70,15 @@ const wagonSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    sickLine: { type: String, trim: true },
+    arrivalDate: Date,
+    returnDate: String,
+    pohDate: String,
+    rohDate: String,
+    repairTypes: { type: [String], default: undefined },
+    inspectionChecklist: mongoose.Schema.Types.Mixed,
+    fitConfirmation: mongoose.Schema.Types.Mixed,
+    deletedAt: { type: Date, default: null },
     lastROHDate: Date,
     lastPOHDate: Date,
     rohStation: String,
@@ -87,6 +96,17 @@ const wagonSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+// Soft-deleted wagons are hidden from every query unless it filters on deletedAt
+// itself or sets the withDeleted option.
+wagonSchema.pre(/^(find|count)/, function () {
+  if (!this.getOptions().withDeleted && !('deletedAt' in this.getFilter())) {
+    this.where({ deletedAt: null });
+  }
+});
+wagonSchema.pre('aggregate', function () {
+  this.pipeline().unshift({ $match: { deletedAt: null } });
+});
 
 // Compound indexes for common queries
 wagonSchema.index({ wagonNo: 'text', owner: 'text', type: 'text' });

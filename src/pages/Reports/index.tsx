@@ -5,12 +5,15 @@ import { FileText, Clock, TrendingUp, AlertTriangle, Activity, BarChart2, CheckC
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from "recharts";
 import { useNavigate } from "react-router-dom";
 import { useAppStore } from "@/store/useAppStore";
+import { useAuth } from "@/contexts/AuthContext";
+import { getCompletionStage } from "@/lib/workflowConfig";
 import { PageHeader } from "@/components/shared/PageHeader";
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#a855f7'];
 
 export default function ReportsDashboard() {
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const { wagons, workflows, audit } = useAppStore();
   const [fullscreenChart, setFullscreenChart] = useState<string | null>(null);
 
@@ -26,8 +29,6 @@ export default function ReportsDashboard() {
     
     let fastestWagon: { no: string, time: number } = { no: "None", time: Infinity };
     let slowestWagon: { no: string, time: number } = { no: "None", time: 0 };
-    
-    const todayStr = new Date().toISOString().split('T')[0];
     
     // Shift Productivity Analysis (Morning 6-14, Evening 14-22, Night 22-6)
     const shiftData = { Morning: 0, Evening: 0, Night: 0 };
@@ -77,8 +78,8 @@ export default function ReportsDashboard() {
     const released = wagons.filter(w => ["RELEASED", "FIT_READY"].includes(w.status));
     released.forEach(w => {
       const wf = workflows.find(wf => wf.wagonId === w.id);
-      const finalStage = wf?.stages.find(st => st.stageName.includes("Final") && st.status === "Done");
-      if (finalStage && finalStage.completedAt?.startsWith(todayStr)) {
+      const finalStage = getCompletionStage(wf);
+      if (finalStage && finalStage.completedAt && new Date(finalStage.completedAt).toDateString() === new Date().toDateString()) {
         completedToday++;
       }
     });
@@ -161,9 +162,11 @@ export default function ReportsDashboard() {
           description="High-level advanced analytics and operational management metrics."
           icon={BarChart2}
         />
-        <Button onClick={() => navigate("/reports/generate")} className="bg-primary shrink-0">
-          <FileText className="h-4 w-4 mr-2" /> Advanced Report Generator
-        </Button>
+        {isAdmin && (
+          <Button onClick={() => navigate("/reports/generate")} className="bg-primary shrink-0">
+            <FileText className="h-4 w-4 mr-2" /> Advanced Report Generator
+          </Button>
+        )}
       </div>
 
       {/* KPI Cards */}

@@ -12,50 +12,51 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  WagonRepair,
-  SICK_LINES,
-  loadWagons,
-  saveWagons,
-  loadDeletedWagons,
-  saveDeletedWagons,
-} from "@/lib/wagonData";
+import { SICK_LINES } from "@/lib/wagonData";
+import { getWagonCategory } from "@/lib/wagonHelpers";
+import { wagonApi } from "@/api/wagons";
+import { useAppStore } from "@/store/useAppStore";
+import { Wagon } from "@/types";
 import { useToast } from "@/hooks/use-toast";
 import { Trash2, RotateCcw, Archive, Search } from "lucide-react";
 
 const Deleted = () => {
-  const [deletedWagons, setDeletedWagons] = useState<WagonRepair[]>([]);
+  const [deletedWagons, setDeletedWagons] = useState<Wagon[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const { toast } = useToast();
   const { isAdmin } = useAuth();
+  const initializeStore = useAppStore((s) => s.initializeStore);
+
+  const showError = (title: string, error: any) =>
+    toast({ title, description: error.response?.data?.message || "Please try again.", variant: "destructive" });
 
   useEffect(() => {
-    setDeletedWagons(loadDeletedWagons());
+    wagonApi.getDeletedWagons()
+      .then((res) => setDeletedWagons(res.data.map((w: any) => ({ ...w, id: w._id }))))
+      .catch((error) => showError("Could not load deleted wagons", error));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    saveDeletedWagons(deletedWagons);
-  }, [deletedWagons]);
-
-  const handleRestore = (id: string) => {
-    const wagonToRestore = deletedWagons.find((w) => w.id === id);
-    if (wagonToRestore) {
-      const currentWagons = loadWagons();
-      saveWagons([wagonToRestore, ...currentWagons]);
+  const handleRestore = async (id: string) => {
+    try {
+      await wagonApi.restoreWagon(id);
       setDeletedWagons((prev) => prev.filter((w) => w.id !== id));
-      toast({
-        title: "Wagon Restored",
-        description: "Wagon has been restored to the register.",
-      });
+      await initializeStore();
+      toast({ title: "Wagon Restored", description: "Wagon has been restored to the register." });
+    } catch (error) {
+      showError("Could not restore wagon", error);
     }
   };
 
-  const handlePermanentDelete = (id: string) => {
-    setDeletedWagons((prev) => prev.filter((w) => w.id !== id));
-    toast({
-      title: "Permanently Deleted",
-      description: "Wagon has been permanently removed.",
-    });
+  const handlePermanentDelete = async (wagon: Wagon) => {
+    if (!confirm(`Permanently delete wagon ${wagon.wagonNo}? This cannot be undone.`)) return;
+    try {
+      await wagonApi.permanentlyDeleteWagon(wagon.id);
+      setDeletedWagons((prev) => prev.filter((w) => w.id !== wagon.id));
+      toast({ title: "Permanently Deleted", description: "Wagon has been permanently removed." });
+    } catch (error) {
+      showError("Could not delete wagon", error);
+    }
   };
 
   const formatDateTime = (dateStr: string) => {
@@ -77,9 +78,9 @@ const Deleted = () => {
     if (!searchQuery.trim()) return true;
     const query = searchQuery.toLowerCase().trim();
     return (
-      w.wagonNumber.toLowerCase().includes(query) ||
-      w.details.typeName.toLowerCase().includes(query) ||
-      w.details.railwayName.toLowerCase().includes(query)
+      w.wagonNo.toLowerCase().includes(query) ||
+      w.type.toLowerCase().includes(query) ||
+      w.owner.toLowerCase().includes(query)
     );
   });
 
@@ -136,7 +137,7 @@ const Deleted = () => {
                     <TableHead className="font-semibold">Type</TableHead>
                     <TableHead className="font-semibold">Railway</TableHead>
                     <TableHead className="font-semibold">Sick Line</TableHead>
-                    <TableHead className="font-semibold">Sick Date</TableHead>
+                    <TableHead className="font-semibold">Deleted On</TableHead>
                     <TableHead className="font-semibold text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -144,19 +145,19 @@ const Deleted = () => {
                   {filteredWagons.map((wagon) => (
                     <TableRow key={wagon.id} className="hover:bg-destructive/5 transition-colors">
                       <TableCell className="font-mono font-medium">
-                        {wagon.wagonNumber}
+                        {wagon.wagonNo}
                       </TableCell>
                       <TableCell>
                         <div>
-                          <p className="font-medium text-xs">{wagon.details.typeName}</p>
-                          <p className="text-[10px] text-muted-foreground">{wagon.details.category}</p>
+                          <p className="font-medium text-xs">{wagon.type}</p>
+                          <p className="text-[10px] text-muted-foreground">{getWagonCategory(wagon.type)}</p>
                         </div>
                       </TableCell>
                       <TableCell className="max-w-[150px] truncate text-xs">
-                        {wagon.details.railwayName}
+                        {wagon.owner}
                       </TableCell>
                       <TableCell className="text-xs">{getSickLineName(wagon.sickLine)}</TableCell>
-                      <TableCell className="text-xs">{formatDateTime(wagon.arrivalDate)}</TableCell>
+                      <TableCell className="text-xs">{wagon.deletedAt ? formatDateTime(wagon.deletedAt) : "—"}</TableCell>
                       <TableCell className="text-right">
                         {isAdmin ? (
                           <div className="flex justify-end gap-2">
@@ -173,7 +174,7 @@ const Deleted = () => {
                               size="sm"
                               variant="outline"
                               className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                              onClick={() => handlePermanentDelete(wagon.id)}
+                              onClick={() => handlePermanentDelete(wagon)}
                               title="Delete Permanently"
                             >
                               <Trash2 className="h-4 w-4" />

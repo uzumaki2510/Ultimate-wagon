@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Download, File as FilePdf, Printer, FileText, Search, Save, History } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAppStore } from "@/store/useAppStore";
+import { getCompletionStage } from "@/lib/workflowConfig";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
@@ -131,7 +132,7 @@ export default function ReportGenerator() {
         wagons.filter(w => ["RELEASED", "FIT_READY"].includes(w.status)).forEach(w => {
           if (!passesGlobalFilters(w.wagonNo, w.type, w.status, w.owner || "")) return;
           const wf = workflows.find(wf => wf.wagonId === w.id);
-          const finalStage = wf?.stages.find(st => st.stageName.includes("Final") && st.status === "Done");
+          const finalStage = getCompletionStage(wf);
           
           if (finalStage && isInRange(finalStage.completedAt) && isShiftMatch(finalStage.completedAt)) {
              if (filters.employee !== "All" && finalStage.inspectorName !== filters.employee) return;

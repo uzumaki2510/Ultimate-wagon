@@ -163,6 +163,9 @@ export interface Wagon {
   fitConfirmation?: FitConfirmation;
   isSteamed?: boolean;
   isDegassed?: boolean;
+  sickLine?: string;
+  arrivalDate?: string;
+  deletedAt?: string | null;
 }
 
 export interface Rake {

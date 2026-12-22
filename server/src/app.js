@@ -10,6 +10,9 @@ const ApiError = require('./utils/ApiError');
 
 const app = express();
 
+// Behind one reverse proxy in production, so rate limits apply per real client IP
+app.set('trust proxy', env.TRUST_PROXY);
+
 // ── Security ─────────────────────────────────────────────
 app.use(helmet());
 app.use(cors({
@@ -26,12 +29,11 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ── Data Sanitization ────────────────────────────────────
 const mongoSanitize = require('express-mongo-sanitize');
-const xss = require('./middleware/xss');
 
 // Prevent NoSQL injection
 app.use(mongoSanitize());
-// Prevent XSS
-app.use(xss);
+// XSS is handled on output (React escapes text). Escaping input here corrupted
+// stored data such as "C&W", passwords and JSON workflow snapshots.
 
 // ── Logging ──────────────────────────────────────────────
 if (env.NODE_ENV === 'development') {

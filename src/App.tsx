@@ -27,7 +27,7 @@ const SickLine = lazy(() => import("@/pages/SickLine"));
 const Employees = lazy(() => import("@/pages/Employees"));
 const Archives = lazy(() => import("@/pages/Archives"));
 const AuditLog = lazy(() => import("@/pages/AuditLog"));
-const Reports = lazy(() => import("@/pages/Reports"));
+const Reports = lazy(() => import("@/pages/Reports/index"));
 const ReportGenerator = lazy(() => import("@/pages/Reports/ReportGenerator"));
 const Profile = lazy(() => import("@/pages/Profile"));
 const Deleted = lazy(() => import("@/pages/Deleted"));

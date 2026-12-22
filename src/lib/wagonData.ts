@@ -278,7 +278,8 @@ export interface WagonRepair {
   arrivalTime?: string;
   trainNumber?: string;
   completedDate?: string;
-  status: "in-repair" | "completed" | "sick" | "delayed";
+  /** "all" means not yet sick, in repair or fit (e.g. just arrived). */
+  status: "in-repair" | "completed" | "sick" | "delayed" | "fit" | "all";
   notes?: string;
   comments?: string;
   sickLine?: SickLine;
@@ -347,9 +348,9 @@ export function parseWagonNumber(wagonNumber: string): WagonDetails | null {
   const expectedCheckDigit = calculateCheckDigit(cleanNumber);
   const isValidCheckDigit = parseInt(checkDigit) === expectedCheckDigit;
   
-  // Convert year code to full year (assuming 2000s for codes 00-23, 1900s for 24-99)
+  // Convert year code to full year (codes up to the current year are 2000s, later ones 1900s)
   const yearNum = parseInt(yearCode);
-  const fullYear = yearNum <= 23 ? 2000 + yearNum : 1900 + yearNum;
+  const fullYear = yearNum <= new Date().getFullYear() % 100 ? 2000 + yearNum : 1900 + yearNum;
   
   return {
     wagonNumber: cleanNumber,

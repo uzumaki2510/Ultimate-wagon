@@ -3,32 +3,37 @@ const Repair = require('../models/Repair');
 const Inspection = require('../models/Inspection');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
+const ROH = require('../models/ROH');
+const Certification = require('../models/Certification');
+const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const ApiResponse = require('../utils/ApiResponse');
 const PDFService = require('../services/pdfService');
 const ExcelService = require('../services/excelService');
-const { auditLogAction } = require('../utils/auditLogger');
+const { createAuditLog } = require('../utils/auditLogger');
 
 // ── Dashboard Stats ──────────────────────────────────────────────────────────
 const getDashboardStats = asyncHandler(async (req, res) => {
   const totalWagons = await Wagon.countDocuments();
-  const pendingRepairs = await Repair.countDocuments({ status: { $in: ['pending', 'in_progress'] } });
-  const completedRepairs = await Repair.countDocuments({ status: 'completed' });
-  const sickLineWagons = await Wagon.countDocuments({ status: 'Sick' });
+  const pendingRepairs = await Repair.countDocuments({ status: { $in: ['Pending', 'In Progress'] } });
+  const completedRepairs = await Repair.countDocuments({ status: { $in: ['Completed', 'Verified'] } });
+  const sickLineWagons = await Wagon.countDocuments({ status: 'SICK_LINE' });
 
-  // Mocking ROH, Inspections Due, and Certs for now
-  const rohWagons = 0; 
-  const inspectionsDue = await Inspection.countDocuments({ status: 'pending' });
-  const expiringCerts = 0;
+  const rohWagons = await ROH.countDocuments({ status: { $in: ['Scheduled', 'In Progress'] } });
+  const inspectionsDue = await Wagon.countDocuments({ status: 'INSPECTION_PENDING' });
+  const expiringCerts = await Certification.countDocuments({
+    status: 'Valid',
+    expiryDate: { $gte: new Date(), $lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) },
+  });
 
   // Monthly Activity (Repairs completed per month for the last 6 months)
   const sixMonthsAgo = new Date();
   sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
   const monthlyActivity = await Repair.aggregate([
-    { $match: { status: 'completed', completedAt: { $gte: sixMonthsAgo } } },
+    { $match: { status: { $in: ['Completed', 'Verified'] }, completionDate: { $gte: sixMonthsAgo } } },
     { $group: {
-        _id: { month: { $month: '$completedAt' }, year: { $year: '$completedAt' } },
+        _id: { month: { $month: '$completionDate' }, year: { $year: '$completionDate' } },
         count: { $sum: 1 }
     }},
     { $sort: { '_id.year': 1, '_id.month': 1 } }
@@ -52,64 +57,86 @@ const getDashboardStats = asyncHandler(async (req, res) => {
 });
 
 // ── Generic List Handlers for Previews ───────────────────────────────────────
-const buildFilters = (query) => {
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Each collection stores these fields differently, so filters depend on the type.
+const buildFilters = async (type, query) => {
   const filters = {};
-  if (query.wagonNumber) filters.wagonNumber = { $regex: query.wagonNumber, $options: 'i' };
-  if (query.status) filters.status = query.status;
-  if (query.department) filters.department = query.department;
-  if (query.fromDate && query.toDate) {
-    filters.createdAt = { $gte: new Date(query.fromDate), $lte: new Date(query.toDate) };
+  if (query.wagonNumber) {
+    const wagonNo = { $regex: escapeRegex(query.wagonNumber), $options: 'i' };
+    if (type === 'wagons') {
+      filters.wagonNo = wagonNo;
+    } else if (type === 'repairs' || type === 'inspections') {
+      filters.wagon = { $in: await Wagon.find({ wagonNo }).distinct('_id') };
+    }
+  }
+  if (query.status) {
+    if (type === 'inspections') filters.result = String(query.status);
+    else if (type !== 'audit-logs') filters.status = String(query.status);
+  }
+  if (query.department) {
+    if (type === 'employees') filters.department = String(query.department);
+    if (type === 'audit-logs') filters['metadata.department'] = String(query.department);
+  }
+  if (query.action && type === 'audit-logs') filters.action = String(query.action);
+  if (query.fromDate || query.toDate) {
+    filters.createdAt = {};
+    if (query.fromDate) filters.createdAt.$gte = new Date(query.fromDate);
+    if (query.toDate) {
+      const end = new Date(query.toDate);
+      end.setHours(23, 59, 59, 999); // include the whole last day
+      filters.createdAt.$lte = end;
+    }
   }
   return filters;
 };
 
 const getWagonsReport = asyncHandler(async (req, res) => {
-  const filters = buildFilters(req.query);
+  const filters = await buildFilters('wagons', req.query);
   const wagons = await Wagon.find(filters).limit(100).lean();
   return ApiResponse.success(res, 'Wagons', wagons);
 });
 
 const getRepairsReport = asyncHandler(async (req, res) => {
-  const filters = buildFilters(req.query);
-  const repairs = await Repair.find(filters).populate('wagon', 'wagonNumber').limit(100).lean();
+  const filters = await buildFilters('repairs', req.query);
+  const repairs = await Repair.find(filters).populate('wagon', 'wagonNo').limit(100).lean();
   return ApiResponse.success(res, 'Repairs', repairs);
 });
 
 const getInspectionsReport = asyncHandler(async (req, res) => {
-  const filters = buildFilters(req.query);
-  const inspections = await Inspection.find(filters).populate('wagon', 'wagonNumber').limit(100).lean();
+  const filters = await buildFilters('inspections', req.query);
+  const inspections = await Inspection.find(filters).populate('wagon', 'wagonNo').limit(100).lean();
   return ApiResponse.success(res, 'Inspections', inspections);
 });
 
 const getEmployeesReport = asyncHandler(async (req, res) => {
-  const filters = buildFilters(req.query);
+  const filters = await buildFilters('employees', req.query);
   const employees = await User.find(filters).limit(100).lean();
   return ApiResponse.success(res, 'Employees', employees);
 });
 
 const getAuditLogsReport = asyncHandler(async (req, res) => {
-  const filters = buildFilters(req.query);
-  if (query.action) filters.action = query.action;
+  const filters = await buildFilters('audit-logs', req.query);
   const logs = await AuditLog.find(filters).populate('performedBy', 'name email').limit(100).sort('-createdAt').lean();
   return ApiResponse.success(res, 'Audit Logs', logs);
 });
 
 // ── Export Generators ────────────────────────────────────────────────────────
 const fetchDataForExport = async (type, query) => {
-  const filters = buildFilters(query);
+  const filters = await buildFilters(type, query);
   let headers = [];
   let rows = [];
 
   switch (type) {
     case 'wagons':
-      headers = ['Wagon Number', 'Type', 'Status', 'Location', 'Base Depot'];
+      headers = ['Wagon Number', 'Type', 'Status', 'Location', 'Owner'];
       const wagons = await Wagon.find(filters).lean();
-      rows = wagons.map(w => [w.wagonNumber, w.type, w.status, w.currentLocation, w.baseDepot]);
+      rows = wagons.map(w => [w.wagonNo, w.type, w.status, w.currentLocation, w.owner]);
       break;
     case 'repairs':
-      headers = ['Repair ID', 'Wagon Number', 'Type', 'Status', 'Date'];
-      const repairs = await Repair.find(filters).populate('wagon', 'wagonNumber').lean();
-      rows = repairs.map(r => [r.repairId || r._id, r.wagon?.wagonNumber, r.repairType, r.status, new Date(r.createdAt).toLocaleDateString()]);
+      headers = ['Repair No', 'Wagon Number', 'Category', 'Status', 'Date'];
+      const repairs = await Repair.find(filters).populate('wagon', 'wagonNo').lean();
+      rows = repairs.map(r => [r.repairNo, r.wagon?.wagonNo, r.category, r.status, new Date(r.createdAt).toLocaleDateString()]);
       break;
     case 'employees':
       headers = ['Name', 'Email', 'Role', 'Department', 'Status'];
@@ -121,8 +148,13 @@ const fetchDataForExport = async (type, query) => {
       const logs = await AuditLog.find(filters).populate('performedBy', 'name').lean();
       rows = logs.map(l => [new Date(l.createdAt).toLocaleString(), l.action, l.performedBy?.name || 'System']);
       break;
+    case 'inspections':
+      headers = ['Inspection No', 'Wagon Number', 'Type', 'Result', 'Inspector', 'Date'];
+      const inspections = await Inspection.find(filters).populate('wagon', 'wagonNo').lean();
+      rows = inspections.map(i => [i.inspectionNo, i.wagon?.wagonNo, i.type, i.result, i.inspectorName, new Date(i.date).toLocaleDateString()]);
+      break;
     default:
-      throw new Error('Invalid report type');
+      throw ApiError.badRequest('Invalid report type');
   }
 
   return { headers, rows };
@@ -132,7 +164,7 @@ const exportPDF = asyncHandler(async (req, res) => {
   const { type, ...filters } = req.body;
   const data = await fetchDataForExport(type, filters);
   
-  await auditLogAction(req.user._id, `Exported PDF Report: ${type}`, null, req);
+  await createAuditLog({ action: `Exported PDF Report: ${type}`, performedBy: req.user._id, role: req.user.role });
 
   const pdfBuffer = await PDFService.generateReport({
     title: `${type.toUpperCase()} REPORT`,
@@ -150,7 +182,7 @@ const exportExcel = asyncHandler(async (req, res) => {
   const { type, ...filters } = req.body;
   const data = await fetchDataForExport(type, filters);
 
-  await auditLogAction(req.user._id, `Exported Excel Report: ${type}`, null, req);
+  await createAuditLog({ action: `Exported Excel Report: ${type}`, performedBy: req.user._id, role: req.user.role });
 
   const excelBuffer = await ExcelService.generateWorkbook({
     title: `${type.toUpperCase()} REPORT`,
